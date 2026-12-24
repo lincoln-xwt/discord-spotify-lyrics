@@ -1,5 +1,7 @@
 // The lyrics card: the line you're hearing on Spotify, with the next one under it.
 // The lyrics come from LRCLIB, a free lyrics library.
+import { planChange } from "./plan.mjs";
+
 const LEAD_MS = 400; // sent slightly early, so the line arrives on time
 const AFTER_END_MS = 3_000; // Spotify takes a moment to say what the next song is
 const LOADING_MS = 6_000; // how long the last song's card may stay while lyrics load
@@ -24,8 +26,21 @@ export function parseLrc(lrc) {
 
 // The line being sung `ms` into the song, and the next one with words.
 export function lineAt(lines, ms) {
-  const i = lines.findLastIndex((l) => l.at <= ms);
-  return { line: lines[i]?.text || "", next: lines.slice(i + 1).find((l) => l.text)?.text || "" };
+  const i = Math.max(0, lines.findLastIndex((l) => l.at <= ms));
+  return { i, line: lines[i].text, next: lines.slice(i + 1).find((l) => l.text)?.text || "" };
+}
+
+const songKey = (s) => s.id || `${s.title}\n${s.artist}`;
+
+// Notes which line a card is on, for lineIsDue.
+export const whichLine = ({ song, i }) => ({ key: songKey(song), start: song.start, i });
+
+// Whether to change the card now. `shown` is what it's on, and `sends` is when it changed.
+export function lineIsDue({ song, lines, i }, { now, shown, sends }) {
+  const zero = song.start - LEAD_MS; // skipping around in the song moves its start
+  const same = shown?.key === songKey(song) && Math.abs(shown.start - song.start) < 1_500;
+  const at = planChange({ lines, i, now: now - zero, shown: same ? shown.i : null, sends: sends.map((t) => t - zero), end: song.end - zero });
+  return at !== null && now - zero >= at;
 }
 
 // Discord wants 2 to 128 characters.
@@ -80,7 +95,8 @@ export function lyricsFinder({ api = process.env.LYRICS_API || "https://lrclib.n
       lrc = (found || []).filter((r) => r.syncedLyrics && off(r) <= 3).sort((a, b) => off(a) - off(b))[0]?.syncedLyrics;
     }
     const lines = lrc ? parseLrc(lrc) : [];
-    return lines.some((l) => l.text) ? lines : null;
+    if (!lines.some((l) => l.text)) return null;
+    return lines[0].at > 0 ? [{ at: 0, text: "" }, ...lines] : lines; // the part before the first line
   };
 }
 
@@ -101,10 +117,10 @@ export function createLyrics({ song, find = lyricsFinder(), log = console.log })
   return function activity(now) {
     const s = song(now);
     if (!s || now >= s.end + AFTER_END_MS) return (last = null);
-    const key = s.id || `${s.title}\n${s.artist}`;
+    const key = songKey(s);
     let entry = songs.get(key);
     if (!entry || now >= entry.retryAt) entry = load(key, s, now);
     if (entry.lines === undefined) return now - entry.since < LOADING_MS ? last : (last = null);
-    return (last = entry.lines && { ...lineAt(entry.lines, now + LEAD_MS - s.start), song: s });
+    return (last = entry.lines && { ...lineAt(entry.lines, now + LEAD_MS - s.start), lines: entry.lines, song: s });
   };
 }

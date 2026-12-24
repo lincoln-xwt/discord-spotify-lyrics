@@ -4,7 +4,8 @@ import { createUpdater } from "../src/updater.mjs";
 import { DiscordError } from "../src/discord.mjs";
 
 const MIN = 60_000, T0 = 1_800_000_000_000;
-const SONG = { title: "Song", artist: "Someone", start: T0, end: T0 + 60 * MIN };
+const SONG = { title: "Song", artist: "Someone", start: T0, end: T0 + 600 * MIN };
+const LINES = [{ at: 0, text: "one" }, { at: 500 * MIN, text: "two" }];
 const err = (status, body, retry) => new DiscordError("x", status, body, retry);
 
 function setup({ auth = { appId: "1", accessToken: "a1", refreshToken: "r1", expiresAt: T0 + 7 * 24 * 60 * MIN }, session } = {}) {
@@ -25,7 +26,7 @@ function setup({ auth = { appId: "1", accessToken: "a1", refreshToken: "r1", exp
     hide: step("hide", () => null),
     refresh: step("refresh", () => ({ accessToken: "a2", refreshToken: "r2", expiresAt: T0 + 14 * 24 * 60 * MIN })),
   };
-  const now = { activity: { line: "one", next: "two", song: SONG } };
+  const now = { activity: { i: 0, line: "one", next: "two", lines: LINES, song: SONG } };
   const updater = createUpdater({ discord, store, activity: () => now.activity, log: () => {} });
   return { files, calls, fail, now, updater, names: () => calls.map((c) => c[0]) };
 }
@@ -43,21 +44,22 @@ test("shows once, then takes the card down when the music stops", async () => {
   assert.equal(s.files.card, undefined);
 });
 
-test("changes wait 5 seconds and reuse the same card", async () => {
+test("a new line reuses the same card, and repeated words aren't sent again", async () => {
   const s = setup();
   await s.updater.tick(T0);
-  s.now.activity = { line: "two", next: "", song: SONG };
-  await s.updater.tick(T0 + 4_900);
-  assert.equal(s.calls.length, 1);
-  await s.updater.tick(T0 + 5_000);
+  s.now.activity = { i: 1, line: "two", next: "", lines: LINES, song: SONG };
+  await s.updater.tick(T0 + 1_000);
   assert.equal(s.calls.length, 2);
   assert.equal(s.calls[1][3], "s1");
-  assert.equal(s.calls[1][2].timestamps.start, T0);
+  s.now.activity = { ...s.now.activity, i: 2, lines: [...LINES, { at: 501 * MIN, text: "two" }] };
+  await s.updater.tick(T0 + 2_000);
+  assert.equal(s.calls.length, 2);
+  assert.equal(s.files.card.shown.i, 1);
 });
 
 test("an unchanged card is resent before Discord drops it", async () => {
   const s = setup();
-  s.now.activity = { line: "two", next: "", song: SONG };
+  s.now.activity = { i: 1, line: "two", next: "", lines: LINES, song: SONG };
   await s.updater.tick(T0);
   await s.updater.tick(T0 + 9 * MIN);
   assert.equal(s.calls.length, 1);

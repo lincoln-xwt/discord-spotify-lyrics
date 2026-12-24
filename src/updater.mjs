@@ -1,14 +1,13 @@
 // Decides when to show, change or take down the card.
-import { buildCard } from "./lyrics.mjs";
+import { buildCard, lineIsDue, whichLine } from "./lyrics.mjs";
 
-const MIN_GAP_MS = 5_000; // Discord allows 5 changes in 20 seconds, so this leaves one spare
 const KEEPALIVE_MS = 10 * 60_000; // Discord drops a card after 20 minutes without an update
 const EARLY_MS = 60 * 60_000; // renew the sign-in this long before it runs out
 const MAX_WAIT_MS = 5 * 60_000;
 
-export function createUpdater({ discord, store, activity, log = console.log }) {
-  let session = store.load("card"); // { token, sentAt, card }, kept so a restart reuses the same card
-  let waitUntil = 0, failures = 0, deadSignIn = null, saidUnlinked = false;
+export function createUpdater({ discord, store, activity, log = console.log, due = lineIsDue, note = whichLine }) {
+  let session = store.load("card"); // { token, sentAt, card, shown }, kept so a restart reuses the same card
+  let waitUntil = 0, failures = 0, deadSignIn = null, saidUnlinked = false, sends = [], clock = 0;
 
   const remember = (s) => { session = s; s ? store.save("card", s) : store.remove("card"); };
 
@@ -28,22 +27,34 @@ export function createUpdater({ discord, store, activity, log = console.log }) {
     log("Card taken down");
   }
 
+  // Notes when each change was made, counted from Discord's answer to be safe.
+  async function send(auth, card, token) {
+    const started = Date.now(), sent = () => { sends = [...sends, clock + Date.now() - started].slice(-10); };
+    try { const reply = await discord.show(auth.accessToken, card, token); sent(); return reply; }
+    catch (e) { if (e.status !== 429) sent(); throw e; } // it may have counted
+  }
+
   async function show(auth, now, seen) {
     const card = buildCard(seen, { appId: auth.appId });
     const key = JSON.stringify(card), age = now - (session?.sentAt ?? 0);
-    if (session && age < (session.card === key ? KEEPALIVE_MS : MIN_GAP_MS)) return;
+    if (session && session.card === key && age < KEEPALIVE_MS) {
+      session.shown = note(seen); // the same words again, so there's nothing to send
+      return;
+    }
+    if (!(session && age >= KEEPALIVE_MS) && !due(seen, { now, shown: session?.shown, sentAt: session?.sentAt ?? 0, sends })) return;
     let token;
-    try { token = await discord.show(auth.accessToken, card, session?.token); }
+    try { token = await send(auth, card, session?.token); }
     catch (e) {
       if (e.status !== 400 || !session?.token) throw e;
-      token = await discord.show(auth.accessToken, card); // the old card expired, so start a new one
+      token = await send(auth, card); // the old card expired, so start a new one
     }
     if (!token) throw new Error("Discord did not confirm the card");
     if (!session) log("Card is showing");
-    remember({ token, sentAt: now, card: key });
+    remember({ token, sentAt: now, card: key, shown: note(seen) });
   }
 
   async function tick(now = Date.now(), stopping = false) {
+    clock = now;
     let auth = store.load("auth");
     if (!auth) {
       if (!saidUnlinked) log("Not linked to Discord yet. Run: node src/cli.mjs link [application id]");

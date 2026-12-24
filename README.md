@@ -68,7 +68,7 @@ When it says **Running**, play a song.
 ## Good to know
 
 - **Where it shows:** Discord decides the order. Its web app puts the newest "Listening" card on top, so lyrics should sit above Spotify. Games and other "Playing" cards go above both.
-- **Fast songs:** Discord only allows a change about every 5 seconds, so a line may appear as the "next" line first.
+- **Fast songs:** Discord only allows 5 changes every 20 seconds. Slower songs keep up line by line. In fast ones, some lines only appear as the "next" line.
 - **Missing lyrics:** they come from [LRCLIB](https://lrclib.net), a free library anyone can add to. If it has no timed lyrics for a song, there's no card.
 - **Swearing:** lyrics show exactly as written.
 

@@ -19,11 +19,11 @@ test("reads timed lyrics", () => {
 
 test("finds the line being sung and the next one", () => {
   const lines = parseLrc(LRC);
-  assert.deepEqual(lineAt(lines, 0), { line: "", next: "one apple" });
-  assert.deepEqual(lineAt(lines, 8_499), { line: "one apple", next: "two pears" });
-  assert.deepEqual(lineAt(lines, 9_000), { line: "two pears", next: "three plums" });
-  assert.deepEqual(lineAt(lines, 12_000), { line: "", next: "three plums" });
-  assert.deepEqual(lineAt(lines, 99_000), { line: "three plums", next: "" });
+  assert.deepEqual(lineAt([{ at: 0, text: "" }, ...lines], 0), { i: 0, line: "", next: "one apple" });
+  assert.deepEqual(lineAt(lines, 8_499), { i: 0, line: "one apple", next: "two pears" });
+  assert.deepEqual(lineAt(lines, 9_000), { i: 1, line: "two pears", next: "three plums" });
+  assert.deepEqual(lineAt(lines, 12_000), { i: 2, line: "", next: "three plums" });
+  assert.deepEqual(lineAt(lines, 99_000), { i: 3, line: "three plums", next: "" });
 });
 
 test("the card fits Discord's limits", () => {
@@ -47,7 +47,7 @@ test("looks for the exact song, then for one of the same length", async () => {
     ]);
   } });
   const lines = await find({ ...song, title: "Made Up Song (feat. Someone) - Remastered 2011" });
-  assert.equal(lines[0].text, "right one");
+  assert.deepEqual(lines.map((l) => l.text), ["", "right one"]);
   assert.equal(asked[0].searchParams.get("artist_name"), "Nobody");
   assert.equal(asked[0].searchParams.get("duration"), "180");
   assert.equal(asked[1].searchParams.get("track_name"), "Made Up Song");
@@ -96,16 +96,37 @@ function fakeDiscord(files) {
   };
 }
 
-test("stays inside Discord's limit even when lines are quick, without skipping any", async () => {
+test("quick lines: on time, within Discord's limit, and none missing", async () => {
   const files = { auth: { appId: "1", accessToken: "a", refreshToken: "r", expiresAt: T0 + 9e8 } }, f = fakeDiscord(files);
   const lines = Array.from({ length: 40 }, (_, i) => ({ at: i * 2_600, text: `line ${i}` }));
   const activity = createLyrics({ song: () => song, find: async () => lines, log: () => {} });
   activity(T0); await settle();
-  let now;
-  const sent = [], updater = createUpdater({ ...f, activity, log: () => {}, });
-  for (now = T0; now < T0 + 100_000; now += 250) { const n = f.shows.length; await updater.tick(now); if (f.shows.length > n) sent.push(now); }
-  for (const t of sent) assert.ok(sent.filter((x) => x >= t && x < t + 20_000).length <= 4);
+  const sent = [], updater = createUpdater({ ...f, activity, log: () => {} });
+  for (let now = T0; now < T0 + 100_000; now += 100) {
+    const n = f.shows.length;
+    await updater.tick(now);
+    if (f.shows.length > n) sent.push({ now, late: now + 400 - T0 - Number(f.shows.at(-1).card.details.slice(5)) * 2_600 });
+  }
+  for (const { now } of sent) assert.ok(sent.filter((x) => x.now >= now && x.now < now + 20_000).length <= 5);
+  assert.ok(sent.length >= 24, `only ${sent.length} changes`);
+  assert.ok(sent.filter((x) => x.late <= 500).length >= sent.length * 0.7);
   const seen = new Set(f.shows.flatMap(({ card }) => [card.details, card.state]));
   for (let i = 0; i < 38; i++) assert.ok(seen.has(`line ${i}`), `line ${i} was never shown`);
-  assert.ok(files.card);
+});
+
+test("slow lines are always on time, and skipping in the song shows right away", async () => {
+  const files = { auth: { appId: "1", accessToken: "a", refreshToken: "r", expiresAt: T0 + 9e8 } }, f = fakeDiscord(files);
+  const lines = Array.from({ length: 30 }, (_, i) => ({ at: i * 5_000, text: `line ${i}` }));
+  let playing = song;
+  const activity = createLyrics({ song: () => playing, find: async () => lines, log: () => {} });
+  activity(T0); await settle();
+  const updater = createUpdater({ ...f, activity, log: () => {} });
+  for (let now = T0; now < T0 + 42_000; now += 100) {
+    await updater.tick(now);
+    assert.equal(f.shows.at(-1).card.details, `line ${Math.floor((now + 400 - T0) / 5_000)}`);
+  }
+  playing = { ...song, start: T0 - 60_000, end: song.end - 60_000 };
+  await updater.tick(T0 + 42_000);
+  assert.equal(f.shows.at(-1).card.details, "line 20");
+  assert.equal(f.shows.at(-1).card.timestamps.start, playing.start);
 });

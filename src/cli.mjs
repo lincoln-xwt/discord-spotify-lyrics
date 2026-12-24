@@ -6,7 +6,7 @@ import { KEY, checkLanyard, checkZentro, lanyardSong, readSong, zentroSong } fro
 import { fileStore } from "./store.mjs";
 import { createUpdater } from "./updater.mjs";
 
-const EVERY_MS = 250;
+const EVERY_MS = 100;
 const FILE = process.env.NOW_PLAYING_FILE; // your own bot writes the song here
 const discord = discordClient(), store = fileStore();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
