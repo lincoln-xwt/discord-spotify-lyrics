@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkLanyard, fromLanyard, lanyardSong, readSong } from "../src/song.mjs";
+import http from "node:http";
+import { once } from "node:events";
+import { checkLanyard, checkZentro, fromLanyard, lanyardSong, readSong, zentroSong } from "../src/song.mjs";
 
 const spotify = { track_id: "x1", song: "Made Up Song", artist: "Nobody; Someone", album: "Tests", album_art_url: "https://i.scdn.co/image/abc", timestamps: { start: 1000, end: 9000 } };
 const song = { id: "x1", title: "Made Up Song", artist: "Nobody; Someone", album: "Tests", art: "https://i.scdn.co/image/abc", start: 1000, end: 9000 };
@@ -78,4 +80,41 @@ test("reads a song file from your own bot, and ignores a broken one", () => {
   fs.writeFileSync(file, JSON.stringify(song));
   assert.deepEqual(readSong(file), song);
   fs.rmSync(dir, { recursive: true });
+});
+
+test("the Zentro bot: follows songs, comes back after a drop, and explains a bad key", async (t) => {
+  const key = `zl_${"a".repeat(43)}`, open = [];
+  const server = http.createServer((req, res) => {
+    if (req.headers.authorization !== `Bearer ${key}`) return res.writeHead(401).end("{}");
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(`: ping\n\ndata: ${JSON.stringify(song).slice(0, 20)}`); // arrives in two parts
+    setTimeout(() => res.write(`${JSON.stringify(song).slice(20)}\n\n`), 10);
+    open.push(res);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}`, said = [];
+  const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await wait(10); assert.ok(f()); };
+
+  const z = zentroSong(key, { url, retryMs: 5, quietMs: 300, log: () => {} });
+  await until(() => z.now());
+  assert.deepEqual(z.now(), song);
+  open[0].write("data: null\n\n");
+  await until(() => !z.now());
+  open[0].end();
+  await until(() => open.length === 2 && z.now());
+  await until(() => open.length === 3); // went quiet, so it connected again
+  z.stop();
+  await wait(50);
+  const n = open.length;
+  await wait(400);
+  assert.equal(open.length, n);
+
+  assert.equal(await checkZentro(key, { url }), "Made Up Song by Nobody; Someone");
+  await assert.rejects(checkZentro("zl_wrong", { url }), /new one/);
+  const bad = zentroSong("zl_wrong", { url, retryMs: 0, log: (m) => said.push(m) });
+  await until(() => said.length);
+  await wait(30);
+  bad.stop();
+  assert.equal(said.length, 1);
 });

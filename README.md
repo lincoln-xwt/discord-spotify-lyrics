@@ -19,11 +19,17 @@ You can set it up entirely from a phone, and it works when you listen on your ph
 
 ## Install it
 
-### Step 1: Let it see your song
+### Step 1: Get your key
 
-Join the [Lanyard Discord server](https://discord.gg/lanyard). Lanyard is a free service that passes on your Discord status, so this project knows what you're playing.
+Discord only shows what you're playing to bots that are in a server with you, so this project gets your song from the Zentro bot.
 
-While you're in that server, **anyone who has your Discord user ID can look up your status through Lanyard**, including your Spotify song. If you don't want that, [use your own bot](#use-your-own-bot-instead-of-lanyard) instead.
+1. Join the [Zentro Discord server](https://discord.gg/ubgbase), and stay in it. The lyrics stop if you leave.
+2. Type `/lyrics` in any channel where you can use commands. The bot replies with a key that only you can see.
+3. Keep the key for step 3. It's only shown once, but you can get a new one with `/lyrics action:New key`.
+
+Your key is private: anyone who has it can see what you're playing.
+
+Don't want to join? You can [use Lanyard or your own bot](#other-ways-to-get-your-song) instead.
 
 ### Step 2: Make a Discord app
 
@@ -51,11 +57,13 @@ cd discord-spotify-lyrics
 ./install.sh YOUR_APPLICATION_ID
 ```
 
-It may ask for your server password, so it can keep running in the background and after restarts.
+The installer then asks for three things:
 
-### Step 4: Approve it
+1. **Discord approval:** it shows a link and a code. Within 5 minutes, open the link and tap **Authorize**.
+2. **Your key:** paste the key from step 1.
+3. **Your server password**, maybe, so it can keep running in the background and after restarts.
 
-The installer shows a link and a code. Within 5 minutes, open the link and tap **Authorize**. When the installer says **Running**, play a song.
+When it says **Running**, play a song.
 
 ## Good to know
 
@@ -66,13 +74,15 @@ The installer shows a link and a code. Within 5 minutes, open the link and tap *
 
 ## If something goes wrong
 
-Run `node src/cli.mjs status` first. It says whether Discord is linked and which song it can see.
+Run `node src/cli.mjs status` first. It says whether Discord is linked, where your song comes from and which song it can see.
 
 | Problem | What to do |
 |---|---|
 | "Discord didn't accept that app" | Check the Application ID, and that **Public Client** is on and saved |
 | "This app can't set a status yet" | Submit the Social SDK form (step 2, part 4) |
 | "The code ran out" | Run `./install.sh YOUR_APPLICATION_ID` again for a new one |
+| "The Zentro bot doesn't know that key" or "Your key doesn't work any more" | Type `/lyrics action:New key` in the Zentro Discord, then run `node src/cli.mjs key` and paste the new one |
+| "The Zentro bot isn't answering" | It may be restarting. It connects again by itself |
 | "Lanyard can't see you yet" | Join the [Lanyard server](https://discord.gg/lanyard), then wait a minute |
 | "Nothing playing" while a song is on | Make sure Spotify shows on your Discord profile, and that you aren't Invisible |
 | It sees the song, but there's no card | LRCLIB may not have timed lyrics for it. Try a well-known song |
@@ -86,18 +96,27 @@ Run these in the `discord-spotify-lyrics` folder.
 | Command | What it does |
 |---|---|
 | `node src/cli.mjs status` | Shows whether Discord is linked and which song it sees |
+| `node src/cli.mjs key` | Changes your key, or switches to Lanyard |
 | `node src/cli.mjs unlink` | Takes the card down and disconnects Discord |
 | `git pull && ./install.sh` | Updates it |
 | `./install.sh remove` | Stops it running in the background |
 | `sudo journalctl -u discord-spotify-lyrics` | Shows its log |
 
-Without systemd, run `node src/cli.mjs link YOUR_APPLICATION_ID` once, then keep `node src/cli.mjs run` running. Only Linux has been tested.
+Without systemd, run `node src/cli.mjs link YOUR_APPLICATION_ID` and `node src/cli.mjs key` once, then keep `node src/cli.mjs run` running. Only Linux has been tested.
 
 To change how the card looks, edit `buildCard` in `src/lyrics.mjs`, then run `sudo systemctl restart discord-spotify-lyrics`.
 
-## Use your own bot instead of Lanyard
+## Other ways to get your song
 
-If you have a Discord bot on the same server, it can pass the song on:
+### Lanyard
+
+[Lanyard](https://github.com/Phineas/lanyard) is a free service that does the same job. Join [its Discord server](https://discord.gg/lanyard), then press Enter when the installer asks for a key. If it's already installed, run `node src/cli.mjs key off`.
+
+It's less private: while you're in that server, **anyone who has your Discord user ID can look up your status through Lanyard**, including your Spotify song.
+
+### Your own bot
+
+If you have a Discord bot running on the same machine, it can pass the song on:
 
 1. Give the bot the **Presence Intent**, and have it in a Discord server you're in.
 2. Whenever your Spotify activity changes, have it write the song to a file as JSON, or `null` when nothing is playing. `start` and `end` are the activity's own timestamps, in milliseconds:
@@ -113,15 +132,16 @@ If you have a Discord bot on the same server, it can pass the song on:
 Environment=NOW_PLAYING_FILE=/path/to/now-playing.json
 ```
 
-Lanyard isn't contacted when this is set.
+Neither the Zentro bot nor Lanyard is contacted when this is set.
 
 ## Privacy
 
 - **LRCLIB** gets each song's title, artist, album and length, to find the words.
-- **Lanyard** gets your Discord user ID, to look up your song.
+- **The Zentro bot** can see your status because you're in its server. It passes your song to whoever has your key, and doesn't save songs. It keeps your Discord user ID and a scrambled copy of the key until you type `/lyrics action:Turn off` or leave the server.
+- **Lanyard**, only if you choose it, gets your Discord user ID, to look up your song.
 - **Discord** gets the lyric lines and song details on the card.
 
-Your Discord sign-in is stored on your own server in `~/.config/discord-spotify-lyrics`, readable only by you. Discord's approve screen also mentions your friends list, because the permission for setting a status includes it. This project doesn't use it.
+Your Discord sign-in and key are stored on your own server in `~/.config/discord-spotify-lyrics`, readable only by you. Discord's approve screen also mentions your friends list, because the permission for setting a status includes it. This project doesn't use it.
 
 ## Before you use it
 

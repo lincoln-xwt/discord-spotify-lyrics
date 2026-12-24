@@ -1,12 +1,13 @@
 #!/usr/bin/env node
+import readline from "node:readline/promises";
 import { discordClient } from "./discord.mjs";
 import { createLyrics } from "./lyrics.mjs";
-import { checkLanyard, lanyardSong, readSong } from "./song.mjs";
+import { KEY, checkLanyard, checkZentro, lanyardSong, readSong, zentroSong } from "./song.mjs";
 import { fileStore } from "./store.mjs";
 import { createUpdater } from "./updater.mjs";
 
 const EVERY_MS = 250;
-const FILE = process.env.NOW_PLAYING_FILE; // your own bot writes the song here, instead of Lanyard
+const FILE = process.env.NOW_PLAYING_FILE; // your own bot writes the song here
 const discord = discordClient(), store = fileStore();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -42,13 +43,32 @@ async function link(appId = process.env.DISCORD_APP_ID || "") {
 async function unlink() {
   const auth = store.load("auth"), card = store.load("card");
   if (!auth) return console.log("Not linked.");
-  for (const name of ["auth", "card", "user"]) store.remove(name); // first, so the running service stops using it
+  for (const name of ["auth", "card", "user", "zentro"]) store.remove(name); // first, so the running service stops using it
   if (card) await discord.hide(auth.accessToken, card.token).catch(() => {});
   try { await discord.revoke(auth.appId, auth.refreshToken); console.log("Unlinked."); }
   catch { console.log("Removed from this machine, but Discord didn't confirm. Also remove it in Discord: Settings > Authorized Apps."); }
 }
 
-// Whose songs to follow: whoever approved it on Discord.
+async function setKey(key) {
+  if (key === undefined) {
+    if (!process.stdin.isTTY) throw new Error("Give your key from /lyrics in the Zentro Discord: node src/cli.mjs key zl_...");
+    const ask = readline.createInterface({ input: process.stdin, output: process.stdout });
+    key = await ask.question("\nPaste your key from /lyrics in the Zentro Discord, or press Enter to use Lanyard: ");
+    ask.close();
+  }
+  key = key.trim();
+  if (!key || key === "off") {
+    store.remove("zentro");
+    return console.log("Using Lanyard. If you haven't yet, join https://discord.gg/lanyard so it can see your Spotify.");
+  }
+  if (!KEY.test(key)) throw new Error("That isn't a whole key. It starts with zl_ and is 46 characters long.");
+  try { await checkZentro(key); }
+  catch (e) { throw e.status === 401 ? new Error("The Zentro bot doesn't know that key. Use /lyrics with the action New key for another one.") : e; }
+  store.save("zentro", { key });
+  console.log("That key works. Play a song to try it.");
+}
+
+// Whose songs to follow on Lanyard: whoever approved it on Discord.
 async function whoAmI() {
   const auth = store.load("auth");
   if (!auth) return null;
@@ -60,38 +80,48 @@ async function whoAmI() {
 }
 
 async function run() {
-  let lanyard = null, askAgainAt = 0, stopping = false;
-  const song = () => (FILE ? readSong(FILE) : lanyard?.now() ?? null);
+  let source = null, using = "", lookAt = 0, stopping = false;
+  const song = () => (FILE ? readSong(FILE) : source?.now() ?? null);
+  // Looked at again now and then, so a new key or sign-in works without a restart.
+  async function pickSource() {
+    const key = store.load("zentro")?.key, id = key ? null : await whoAmI(), pick = key || id || "";
+    if (pick === using) return;
+    source?.stop();
+    using = pick;
+    source = key ? zentroSong(key) : id ? lanyardSong(id) : null;
+  }
   const updater = createUpdater({ discord, store, activity: createLyrics({ song }) });
   for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => { stopping = true; });
   while (!stopping) {
     try {
-      if (!FILE && !lanyard && Date.now() >= askAgainAt) {
-        askAgainAt = Date.now() + 30_000;
-        const id = await whoAmI();
-        if (id) lanyard = lanyardSong(id);
+      if (!FILE && Date.now() >= lookAt) {
+        lookAt = Date.now() + 10_000;
+        await pickSource();
       }
       await updater.tick();
     } catch (e) { console.error(e.message); }
     await sleep(EVERY_MS);
   }
-  lanyard?.stop();
+  source?.stop();
   await updater.stop();
   process.exit(0);
 }
 
 async function status() {
-  const auth = store.load("auth");
+  const auth = store.load("auth"), key = store.load("zentro")?.key;
   console.log("Discord:", auth ? "linked" : "not linked");
   console.log("Card:   ", store.load("card") ? "showing" : "not showing");
   if (FILE) { const s = readSong(FILE); console.log("Song:   ", s ? `${s.title} by ${s.artist}` : "nothing playing"); }
-  else if (auth) console.log("Song:   ", await checkLanyard(await whoAmI()).catch((e) => `couldn't check (${e.message})`));
+  else if (key || auth) {
+    console.log("Through:", key ? "the Zentro bot" : "Lanyard");
+    console.log("Song:   ", await (key ? checkZentro(key) : whoAmI().then(checkLanyard)).catch((e) => e.message));
+  }
 }
 
 const [command, arg] = process.argv.slice(2);
-const commands = { link: () => link(arg), unlink, run, status };
+const commands = { link: () => link(arg), unlink, run, status, key: () => setKey(arg) };
 if (!commands[command]) {
-  console.log("Usage: node src/cli.mjs link [application id] | status | unlink | run");
+  console.log("Usage: node src/cli.mjs link [application id] | key [zl_... | off] | status | unlink | run");
   process.exit(command ? 1 : 0);
 }
 try { await commands[command](); } catch (e) { console.error(e.message); process.exit(1); }

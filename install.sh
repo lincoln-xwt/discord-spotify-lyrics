@@ -27,6 +27,10 @@ mkdir -p -m 700 "$config"
 
 if [ -n "${1:-}" ] || [ ! -f "$config/auth.json" ]; then
   CONFIG_DIR=$config "$node" "$dir/src/cli.mjs" link "$@"
+  if [ -t 0 ]; then
+    # A key that was pasted wrong can be tried again.
+    for _ in 1 2 3; do CONFIG_DIR=$config "$node" "$dir/src/cli.mjs" key && break; done
+  fi
 fi
 
 sudo tee "$unit" >/dev/null <<UNIT
@@ -54,5 +58,4 @@ UNIT
 sudo systemctl daemon-reload
 sudo systemctl enable $name
 sudo systemctl restart $name
-echo "Running. If you haven't yet, join https://discord.gg/lanyard so it can see your Spotify."
-echo "Check it any time with: node src/cli.mjs status"
+echo "Running. Check it any time with: node src/cli.mjs status"
