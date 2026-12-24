@@ -1,0 +1,17 @@
+{
+  "name": "discord-spotify-lyrics",
+  "version": "1.0.0",
+  "description": "Shows the lyrics you're hearing on Spotify on your own Discord profile. No computer or desktop app needed.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "discord-spotify-lyrics": "src/cli.mjs"
+  },
+  "scripts": {
+    "start": "node src/cli.mjs run",
+    "test": "node --test"
+  }
+}
